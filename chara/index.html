@@ -107,18 +107,27 @@
   <!-- 設定 -->
   <section class="view" id="v-settings">
     <div class="pad">
-      <label>OpenRouter APIキー</label>
-      <input id="s-key" type="password" placeholder="sk-or-..." autocomplete="off">
-      <div class="hint">
-        <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> で作れます。
-        キーはこの端末のブラウザの中にだけ保存されて、コードには含まれません。
+      <label>接続先</label>
+      <select id="s-provider" style="width:100%;font-size:16px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px">
+        <option value="openrouter">OpenRouter</option>
+        <option value="groq">Groq</option>
+        <option value="custom">その他（OpenAI互換API）</option>
+      </select>
+      <div id="customBox" style="display:none">
+        <label>APIのURL（/chat/completions の手前まで）</label>
+        <input id="s-url" placeholder="例：https://api.example.com/v1" autocomplete="off" autocapitalize="off">
+      </div>
+      <label id="keyLabel">APIキー</label>
+      <input id="s-key" type="password" autocomplete="off">
+      <div class="hint"><span id="keyHint"></span>
+        キーは接続先ごとに、この端末のブラウザの中にだけ保存されて、コードには含まれません。
       </div>
       <label>モデル</label>
       <div style="display:flex;gap:8px">
         <input id="m-search" placeholder="絞り込み（例：llama、qwen）" autocomplete="off" autocapitalize="off" style="flex:1">
         <button id="m-reload" type="button">↻</button>
       </div>
-      <label style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--text)">
+      <label id="freeRow" style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--text)">
         <input type="checkbox" id="m-free" checked style="width:auto"> 無料のモデルだけ表示
       </label>
       <select id="m-select" size="7" style="width:100%;margin-top:8px;font-size:15px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px"></select>
@@ -150,7 +159,22 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { alert('保存に失敗しました：' + e.message); } }
   };
   let chars = store.get('cc_chars', []);
-  let settings = Object.assign({ key: '', model: '', user: '', temp: 0.9, max: 600 }, store.get('cc_settings', {}));
+  const PROVIDERS = {
+    openrouter: { name: 'OpenRouter', base: 'https://openrouter.ai/api/v1', ph: 'sk-or-...',
+      hint: '<a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> で作れます。' },
+    groq: { name: 'Groq', base: 'https://api.groq.com/openai/v1', ph: 'gsk_...',
+      hint: '<a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> で作れます。' },
+    custom: { name: 'その他', base: '', ph: 'APIキー', hint: '' }
+  };
+  let settings = Object.assign({ provider: 'openrouter', keys: {}, models: {}, url: '', user: '', temp: 0.9, max: 600 },
+    store.get('cc_settings', {}));
+  // 古い形式（OpenRouterだけ）からの引き継ぎ
+  if (settings.key && !settings.keys.openrouter) settings.keys.openrouter = settings.key;
+  if (settings.model && !settings.models.openrouter) settings.models.openrouter = settings.model;
+  delete settings.key; delete settings.model;
+  const baseOf = p => (p === 'custom' ? (settings.url || '') : PROVIDERS[p].base).replace(/\/+$/, '');
+  const curKey = () => settings.keys[settings.provider] || '';
+  const curModel = () => settings.models[settings.provider] || '';
   const saveChars = () => store.set('cc_chars', chars);
   const histKey = id => 'cc_hist_' + id;
 
@@ -176,7 +200,7 @@
     const el = $('charList');
     if (!chars.length) {
       el.innerHTML = '<div class="empty">まだキャラがいません。<br>下のボタンから作ってみてください。' +
-        (settings.key ? '' : '<br><br>最初に右上の「設定」でAPIキーとモデルを入れてください。') + '</div>';
+        (curKey() ? '' : '<br><br>最初に右上の「設定」でAPIキーとモデルを入れてください。') + '</div>';
       return;
     }
     el.innerHTML = '';
@@ -296,18 +320,18 @@
   }
 
   async function generate() {
-    if (!settings.key || !settings.model) { alert('設定でAPIキーとモデルIDを入れてください'); show('settings'); fillSettings(); return; }
+    if (!curKey() || !curModel() || !baseOf(settings.provider)) { alert('設定でAPIキーとモデルIDを入れてください'); show('settings'); fillSettings(); return; }
     const c = getChar(currentId), hist = getHist(currentId);
     busy = true; $('sendBtn').textContent = '停止';
     const bubble = addBubble('assistant', '…'); scrollBottom();
     let out = '';
     abortCtl = new AbortController();
     try {
-      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      const res = await fetch(baseOf(settings.provider) + '/chat/completions', {
         method: 'POST', signal: abortCtl.signal,
-        headers: { 'Authorization': 'Bearer ' + settings.key, 'Content-Type': 'application/json',
+        headers: { 'Authorization': 'Bearer ' + curKey(), 'Content-Type': 'application/json',
           'X-Title': 'CharaChat' },
-        body: JSON.stringify({ model: settings.model, stream: true,
+        body: JSON.stringify({ model: curModel(), stream: true,
           temperature: Number(settings.temp), max_tokens: Number(settings.max),
           messages: [{ role: 'system', content: buildSystem(c) }, ...hist.slice(-40)] })
       });
@@ -376,31 +400,64 @@
   }
 
   // ---------- 設定 ----------
+  // 設定画面で編集中の値（保存を押すまで反映しない）
+  let draft = null;
   function fillSettings() {
-    $('s-key').value = settings.key; $('s-model').value = settings.model; $('s-user').value = settings.user;
-    $('s-temp').value = settings.temp; $('s-max').value = settings.max;
-    loadModels(false);
+    draft = { provider: settings.provider, keys: { ...settings.keys }, models: { ...settings.models }, url: settings.url };
+    $('s-provider').value = draft.provider; $('s-url').value = draft.url;
+    $('s-user').value = settings.user; $('s-temp').value = settings.temp; $('s-max').value = settings.max;
+    showProvider();
+  }
+  function stashDraft() {
+    if (!draft) return;
+    draft.keys[draft.provider] = $('s-key').value.trim();
+    draft.models[draft.provider] = $('s-model').value.trim();
+    draft.url = $('s-url').value.trim();
+  }
+  function showProvider() {
+    const p = PROVIDERS[draft.provider];
+    $('customBox').style.display = draft.provider === 'custom' ? '' : 'none';
+    $('freeRow').style.display = draft.provider === 'openrouter' ? 'flex' : 'none';
+    $('keyLabel').textContent = p.name + ' のAPIキー';
+    $('s-key').placeholder = p.ph; $('keyHint').innerHTML = p.hint;
+    $('s-key').value = draft.keys[draft.provider] || '';
+    $('s-model').value = draft.models[draft.provider] || '';
+    models = null; $('m-select').innerHTML = '';
+    loadModels();
   }
   function saveSettings() {
-    settings = { key: $('s-key').value.trim(), model: $('s-model').value.trim(), user: $('s-user').value.trim(),
-      temp: Number($('s-temp').value) || 0.9, max: Number($('s-max').value) || 600 };
+    stashDraft();
+    settings = { provider: draft.provider, keys: draft.keys, models: draft.models, url: draft.url,
+      user: $('s-user').value.trim(), temp: Number($('s-temp').value) || 0.9, max: Number($('s-max').value) || 600 };
     store.set('cc_settings', settings);
     renderList(); show('list');
   }
 
   // ---------- モデル一覧 ----------
   let models = null;
-  async function loadModels(force) {
-    if (models && !force) { renderModels(); return; }
+  async function loadModels() {
+    stashDraft();
+    const prov = draft.provider, base = (prov === 'custom' ? draft.url : PROVIDERS[prov].base).replace(/\/+$/, '');
+    const key = draft.keys[prov] || '';
+    if (!base) { $('m-status').textContent = 'APIのURLを入れてから ↻ を押してください。'; return; }
+    if (prov !== 'openrouter' && !key) { $('m-status').textContent = 'APIキーを入れてから ↻ を押すと、モデルの一覧が出ます。'; return; }
     $('m-status').textContent = '一覧を読み込んでいます…';
     try {
-      const res = await fetch('https://openrouter.ai/api/v1/models');
-      if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+      const res = await fetch(base + '/models', key && prov !== 'openrouter' ? { headers: { 'Authorization': 'Bearer ' + key } } : {});
+      if (!res.ok) {
+        let msg = res.status + ' ';
+        try { const j = await res.json(); msg += j.error?.message || res.statusText; } catch { msg += res.statusText; }
+        throw new Error(msg);
+      }
       const j = await res.json();
-      models = (j.data || []).map(m => ({
-        id: m.id, name: m.name || m.id, ctx: m.context_length || 0,
-        free: m.id.endsWith(':free') || (Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0)
-      })).sort((a, b) => a.name.localeCompare(b.name));
+      if (prov !== draft.provider) return; // 読み込み中に接続先が変わった
+      models = (j.data || [])
+        .filter(m => m.active !== false && !/whisper|tts|guard|playai|orpheus|embed|moderation/i.test(m.id))
+        .map(m => ({
+          id: m.id, name: m.name || m.id, ctx: m.context_length || m.context_window || 0,
+          free: prov !== 'openrouter' || m.id.endsWith(':free') ||
+            (Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0)
+        })).sort((a, b) => a.name.localeCompare(b.name));
       renderModels();
     } catch (e) {
       $('m-status').textContent = '一覧を読み込めませんでした（' + e.message + '）。モデルIDを手で入力してください。';
@@ -408,13 +465,13 @@
   }
   function renderModels() {
     if (!models) return;
-    const q = $('m-search').value.trim().toLowerCase(), freeOnly = $('m-free').checked;
+    const q = $('m-search').value.trim().toLowerCase(), freeOnly = draft.provider === 'openrouter' && $('m-free').checked;
     const list = models.filter(m => (!freeOnly || m.free) && (!q || (m.id + ' ' + m.name).toLowerCase().includes(q)));
     const sel = $('m-select'); sel.innerHTML = '';
     list.forEach(m => {
       const o = document.createElement('option');
       o.value = m.id;
-      o.textContent = m.name + (m.free ? '（無料）' : '') + (m.ctx ? '  ' + Math.round(m.ctx / 1000) + 'k' : '');
+      o.textContent = m.name + (m.free && draft.provider === 'openrouter' ? '（無料）' : '') + (m.ctx ? '  ' + Math.round(m.ctx / 1000) + 'k' : '');
       if (m.id === $('s-model').value.trim()) o.selected = true;
       sel.appendChild(o);
     });
@@ -444,7 +501,8 @@
   $('input').addEventListener('input', autoGrow);
   $('m-search').addEventListener('input', renderModels);
   $('m-free').addEventListener('change', renderModels);
-  $('m-reload').onclick = () => loadModels(true);
+  $('m-reload').onclick = () => loadModels();
+  $('s-provider').addEventListener('change', e => { stashDraft(); draft.provider = e.target.value; showProvider(); });
   $('m-select').addEventListener('change', e => { $('s-model').value = e.target.value; });
 
   renderList(); show('list');
