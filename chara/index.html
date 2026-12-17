@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#16161d">
+<title>CharaChat</title>
+<style>
+  :root {
+    --bg: #16161d; --panel: #1f1f29; --line: #2e2e3c; --text: #ececf1;
+    --sub: #9a9aae; --accent: #7c6cff; --me: #3b3480; --danger: #e5566b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  body { display: flex; flex-direction: column; height: 100dvh; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+    padding-top: calc(10px + env(safe-area-inset-top)); border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { flex: 1; font-size: 17px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { font: inherit; color: var(--text); background: var(--line); border: 0; border-radius: 10px;
+    padding: 9px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); }
+  button.danger { background: var(--danger); }
+  button.ghost { background: transparent; padding: 6px 10px; }
+  main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .view { display: none; } .view.active { display: block; }
+  .pad { padding: 14px; }
+  label { display: block; font-size: 13px; color: var(--sub); margin: 14px 0 6px; }
+  input, textarea { width: 100%; font: inherit; font-size: 16px; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  textarea { resize: vertical; min-height: 80px; }
+  .hint { font-size: 12px; color: var(--sub); margin-top: 6px; line-height: 1.5; }
+  .hint a { color: var(--accent); }
+  .row { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+  .card { display: flex; align-items: center; gap: 12px; padding: 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); display: grid; place-items: center;
+    font-weight: 700; font-size: 18px; flex-shrink: 0; }
+  .card .meta { flex: 1; min-width: 0; }
+  .card .name { font-weight: 600; }
+  .card .desc { font-size: 13px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .empty { text-align: center; color: var(--sub); padding: 40px 20px; line-height: 1.7; }
+  #messages { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 85%; padding: 10px 13px; border-radius: 16px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+  .msg.assistant { background: var(--panel); align-self: flex-start; border-bottom-left-radius: 4px; }
+  .msg.user { background: var(--me); align-self: flex-end; border-bottom-right-radius: 4px; }
+  .msg.error { background: transparent; border: 1px solid var(--danger); color: var(--danger); align-self: center; font-size: 13px; }
+  .msg em { color: var(--sub); }
+  .tools { display: flex; gap: 6px; justify-content: center; padding: 4px 0 8px; flex-wrap: wrap; }
+  .tools button { font-size: 13px; padding: 6px 10px; }
+  #composer { display: none; gap: 8px; padding: 8px 10px; padding-bottom: calc(8px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line); background: var(--panel); align-items: flex-end; }
+  #composer.active { display: flex; }
+  #input { min-height: 42px; max-height: 140px; resize: none; }
+</style>
+</head>
+<body>
+<header>
+  <button class="ghost" id="backBtn" style="display:none">‹ 戻る</button>
+  <h1 id="title">キャラ一覧</h1>
+  <button class="ghost" id="headerAction"></button>
+</header>
+
+<main>
+  <!-- キャラ一覧 -->
+  <section class="view" id="v-list">
+    <div id="charList"></div>
+    <div class="row pad"><button class="primary" id="newCharBtn">＋ キャラを作る</button></div>
+  </section>
+
+  <!-- キャラ編集 -->
+  <section class="view" id="v-edit">
+    <div class="pad">
+      <label>名前</label>
+      <input id="f-name" placeholder="例：ミナト">
+      <label>設定（性格・口調・外見・関係性・世界観など）</label>
+      <textarea id="f-persona" rows="7" placeholder="例：25歳。喫茶店の店主で、ぶっきらぼうだが面倒見がいい。一人称は「俺」。ユーザーは常連客。"></textarea>
+      <label>最初のメッセージ</label>
+      <textarea id="f-greeting" rows="3" placeholder="例：……いらっしゃい。いつもの、でいいか？"></textarea>
+      <label>会話の例（任意）</label>
+      <textarea id="f-examples" rows="5" placeholder="ユーザー：今日寒いね&#10;ミナト：……ほら、ブランケット。風邪ひかれると困るんだよ、常連が減る。"></textarea>
+      <div class="hint">口調を安定させたいなら、会話の例を2〜3往復入れるのが一番効きます。</div>
+      <div class="row">
+        <button class="primary" id="saveCharBtn">保存</button>
+        <button class="danger" id="deleteCharBtn">削除</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- チャット -->
+  <section class="view" id="v-chat">
+    <div id="messages"></div>
+    <div class="tools" id="chatTools">
+      <button id="regenBtn">↻ 返事を作り直す</button>
+      <button id="undoBtn">最後の1往復を消す</button>
+      <button id="resetBtn">会話をリセット</button>
+    </div>
+  </section>
+
+  <!-- 設定 -->
+  <section class="view" id="v-settings">
+    <div class="pad">
+      <label>OpenRouter APIキー</label>
+      <input id="s-key" type="password" placeholder="sk-or-..." autocomplete="off">
+      <div class="hint">
+        <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> で作れます。
+        キーはこの端末のブラウザの中にだけ保存されて、コードには含まれません。
+      </div>
+      <label>モデルID</label>
+      <input id="s-model" placeholder="例：〇〇〇/〇〇〇:free" autocomplete="off" autocapitalize="off">
+      <div class="hint">
+        <a href="https://openrouter.ai/models?max_price=0" target="_blank" rel="noopener">無料モデルの一覧</a>
+        から選んで、末尾が <b>:free</b> のIDをコピーして貼ってください。無料モデルは時期によって入れ替わります。
+      </div>
+      <label>あなたの名前（キャラからの呼ばれ方）</label>
+      <input id="s-user" placeholder="例：陽斗">
+      <label>温度（0〜1.5：高いほど自由な返事）</label>
+      <input id="s-temp" type="number" step="0.1" min="0" max="1.5">
+      <label>返事の最大の長さ（トークン）</label>
+      <input id="s-max" type="number" step="50" min="50" max="4000">
+      <div class="row"><button class="primary" id="saveSettingsBtn">保存</button></div>
+    </div>
+  </section>
+</main>
+
+<div id="composer">
+  <textarea id="input" rows="1" placeholder="メッセージ"></textarea>
+  <button class="primary" id="sendBtn">送信</button>
+</div>
+
+<script>
+(() => {
+  // ---------- 保存まわり ----------
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { alert('保存に失敗しました：' + e.message); } }
+  };
+  let chars = store.get('cc_chars', []);
+  let settings = Object.assign({ key: '', model: '', user: '', temp: 0.9, max: 600 }, store.get('cc_settings', {}));
+  const saveChars = () => store.set('cc_chars', chars);
+  const histKey = id => 'cc_hist_' + id;
+
+  // ---------- 画面 ----------
+  const $ = id => document.getElementById(id);
+  let view = 'list', currentId = null, editingId = null, busy = false, abortCtl = null;
+
+  function show(v) {
+    view = v;
+    document.querySelectorAll('.view').forEach(el => el.classList.toggle('active', el.id === 'v-' + v));
+    $('composer').classList.toggle('active', v === 'chat');
+    $('backBtn').style.display = v === 'list' ? 'none' : '';
+    const act = $('headerAction');
+    if (v === 'list') { $('title').textContent = 'キャラ一覧'; act.textContent = '⚙ 設定'; act.style.display = ''; }
+    else if (v === 'chat') { $('title').textContent = getChar(currentId)?.name || ''; act.textContent = '編集'; act.style.display = ''; }
+    else if (v === 'edit') { $('title').textContent = editingId ? 'キャラを編集' : 'キャラを作る'; act.style.display = 'none'; }
+    else if (v === 'settings') { $('title').textContent = '設定'; act.style.display = 'none'; }
+  }
+  const getChar = id => chars.find(c => c.id === id);
+
+  function renderList() {
+    const el = $('charList');
+    if (!chars.length) {
+      el.innerHTML = '<div class="empty">まだキャラがいません。<br>下のボタンから作ってみてください。' +
+        (settings.key ? '' : '<br><br>最初に右上の「設定」でAPIキーとモデルを入れてください。') + '</div>';
+      return;
+    }
+    el.innerHTML = '';
+    chars.forEach(c => {
+      const d = document.createElement('div');
+      d.className = 'card';
+      d.innerHTML = '<div class="avatar"></div><div class="meta"><div class="name"></div><div class="desc"></div></div>';
+      d.querySelector('.avatar').textContent = (c.name || '?').slice(0, 1);
+      d.querySelector('.name').textContent = c.name || '（名前なし）';
+      d.querySelector('.desc').textContent = c.persona || '';
+      d.onclick = () => openChat(c.id);
+      el.appendChild(d);
+    });
+  }
+
+  function openEdit(id) {
+    editingId = id;
+    const c = id ? getChar(id) : { name: '', persona: '', greeting: '', examples: '' };
+    $('f-name').value = c.name; $('f-persona').value = c.persona;
+    $('f-greeting').value = c.greeting; $('f-examples').value = c.examples;
+    $('deleteCharBtn').style.display = id ? '' : 'none';
+    show('edit');
+  }
+
+  function saveChar() {
+    const data = { name: $('f-name').value.trim(), persona: $('f-persona').value.trim(),
+      greeting: $('f-greeting').value.trim(), examples: $('f-examples').value.trim() };
+    if (!data.name) { alert('名前を入れてください'); return; }
+    if (editingId) Object.assign(getChar(editingId), data);
+    else { editingId = 'c' + Date.now().toString(36); chars.push({ id: editingId, ...data }); }
+    saveChars();
+    openChat(editingId);
+  }
+
+  function deleteChar() {
+    if (!editingId || !confirm('このキャラと会話の履歴を削除します。元に戻せません。')) return;
+    chars = chars.filter(c => c.id !== editingId);
+    saveChars();
+    try { localStorage.removeItem(histKey(editingId)); } catch {}
+    editingId = null; renderList(); show('list');
+  }
+
+  // ---------- チャット ----------
+  const getHist = id => store.get(histKey(id), null);
+  const setHist = (id, h) => store.set(histKey(id), h);
+
+  function openChat(id) {
+    currentId = id;
+    const c = getChar(id);
+    if (getHist(id) === null) setHist(id, c.greeting ? [{ role: 'assistant', content: c.greeting }] : []);
+    renderMessages(); show('chat');
+    setTimeout(scrollBottom, 0);
+  }
+
+  function formatText(el, text) {
+    // *動作* を斜体にする
+    el.textContent = '';
+    text.split(/(\*[^*\n]+\*)/g).forEach(part => {
+      if (/^\*[^*\n]+\*$/.test(part)) { const em = document.createElement('em'); em.textContent = part.slice(1, -1); el.appendChild(em); }
+      else el.appendChild(document.createTextNode(part));
+    });
+  }
+
+  function renderMessages() {
+    const box = $('messages'); box.innerHTML = '';
+    getHist(currentId).forEach(m => addBubble(m.role, m.content));
+  }
+  function addBubble(role, text) {
+    const d = document.createElement('div');
+    d.className = 'msg ' + role;
+    formatText(d, text);
+    $('messages').appendChild(d);
+    return d;
+  }
+  const scrollBottom = () => { const m = document.querySelector('main'); m.scrollTop = m.scrollHeight; };
+
+  function buildSystem(c) {
+    const user = settings.user || 'ユーザー';
+    let s = `あなたはこれから「${c.name}」として、${user}とロールプレイの会話をします。\n` +
+      `常に${c.name}として、${c.name}の口調・性格のまま返事をしてください。AIであることには触れません。\n` +
+      `${user}のセリフや行動を勝手に書かないでください。動作や情景は *このように* アスタリスクで囲みます。\n` +
+      `18歳未満のキャラクター、または未成年に見える人物を性的に扱うことは絶対にしません。\n\n` +
+      `# ${c.name}の設定\n${c.persona || '（なし）'}`;
+    if (c.examples) s += `\n\n# 会話の例（口調の参考）\n${c.examples}`;
+    return s;
+  }
+
+  async function generate() {
+    if (!settings.key || !settings.model) { alert('設定でAPIキーとモデルIDを入れてください'); show('settings'); fillSettings(); return; }
+    const c = getChar(currentId), hist = getHist(currentId);
+    busy = true; $('sendBtn').textContent = '停止';
+    const bubble = addBubble('assistant', '…'); scrollBottom();
+    let out = '';
+    abortCtl = new AbortController();
+    try {
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST', signal: abortCtl.signal,
+        headers: { 'Authorization': 'Bearer ' + settings.key, 'Content-Type': 'application/json',
+          'X-Title': 'CharaChat' },
+        body: JSON.stringify({ model: settings.model, stream: true,
+          temperature: Number(settings.temp), max_tokens: Number(settings.max),
+          messages: [{ role: 'system', content: buildSystem(c) }, ...hist.slice(-40)] })
+      });
+      if (!res.ok) {
+        let msg = res.status + ' ';
+        try { const j = await res.json(); msg += j.error?.message || JSON.stringify(j); } catch { msg += res.statusText; }
+        throw new Error(msg);
+      }
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('\n'); buf = lines.pop();
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith('data:')) continue;
+          const data = t.slice(5).trim();
+          if (data === '[DONE]') continue;
+          try {
+            const j = JSON.parse(data);
+            if (j.error) throw new Error(j.error.message || 'エラーが返ってきました');
+            const delta = j.choices?.[0]?.delta?.content;
+            if (delta) { out += delta; formatText(bubble, out); scrollBottom(); }
+          } catch (e) { if (e.message && !(e instanceof SyntaxError)) throw e; }
+        }
+      }
+      if (!out.trim()) throw new Error('返事が空でした。モデルを変えるか、作り直してみてください。');
+      hist.push({ role: 'assistant', content: out.trim() }); setHist(currentId, hist);
+      formatText(bubble, out.trim());
+    } catch (e) {
+      if (e.name === 'AbortError' && out.trim()) { hist.push({ role: 'assistant', content: out.trim() }); setHist(currentId, hist); }
+      else { bubble.remove(); if (e.name !== 'AbortError') { addBubble('error', 'エラー：' + e.message); } }
+    } finally {
+      busy = false; abortCtl = null; $('sendBtn').textContent = '送信'; scrollBottom();
+    }
+  }
+
+  function send() {
+    if (busy) { abortCtl?.abort(); return; }
+    const text = $('input').value.trim();
+    if (!text) return;
+    const hist = getHist(currentId); hist.push({ role: 'user', content: text }); setHist(currentId, hist);
+    $('input').value = ''; autoGrow();
+    addBubble('user', text); generate();
+  }
+
+  function regen() {
+    if (busy) return;
+    const hist = getHist(currentId);
+    if (hist.length && hist[hist.length - 1].role === 'assistant' && hist.length > 1) hist.pop();
+    setHist(currentId, hist); renderMessages(); generate();
+  }
+  function undo() {
+    if (busy) return;
+    const hist = getHist(currentId);
+    if (hist.length && hist[hist.length - 1].role === 'assistant') hist.pop();
+    if (hist.length && hist[hist.length - 1].role === 'user') hist.pop();
+    setHist(currentId, hist); renderMessages();
+  }
+  function reset() {
+    if (busy || !confirm('このキャラとの会話をすべて消して、最初からにします。')) return;
+    const c = getChar(currentId);
+    setHist(currentId, c.greeting ? [{ role: 'assistant', content: c.greeting }] : []); renderMessages();
+  }
+
+  // ---------- 設定 ----------
+  function fillSettings() {
+    $('s-key').value = settings.key; $('s-model').value = settings.model; $('s-user').value = settings.user;
+    $('s-temp').value = settings.temp; $('s-max').value = settings.max;
+  }
+  function saveSettings() {
+    settings = { key: $('s-key').value.trim(), model: $('s-model').value.trim(), user: $('s-user').value.trim(),
+      temp: Number($('s-temp').value) || 0.9, max: Number($('s-max').value) || 600 };
+    store.set('cc_settings', settings);
+    renderList(); show('list');
+  }
+
+  // ---------- 入力欄 ----------
+  function autoGrow() { const i = $('input'); i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, 140) + 'px'; }
+
+  // ---------- イベント ----------
+  $('backBtn').onclick = () => {
+    if (view === 'edit' && editingId && getChar(editingId)) openChat(editingId);
+    else { renderList(); show('list'); }
+  };
+  $('headerAction').onclick = () => {
+    if (view === 'list') { fillSettings(); show('settings'); }
+    else if (view === 'chat') openEdit(currentId);
+  };
+  $('newCharBtn').onclick = () => openEdit(null);
+  $('saveCharBtn').onclick = saveChar;
+  $('deleteCharBtn').onclick = deleteChar;
+  $('saveSettingsBtn').onclick = saveSettings;
+  $('sendBtn').onclick = send;
+  $('regenBtn').onclick = regen;
+  $('undoBtn').onclick = undo;
+  $('resetBtn').onclick = reset;
+  $('input').addEventListener('input', autoGrow);
+
+  renderList(); show('list');
+})();
+</script>
+</body>
+</html>
