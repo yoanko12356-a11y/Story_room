@@ -59,6 +59,7 @@
 <header>
   <button class="ghost" id="backBtn" style="display:none">‹ 戻る</button>
   <h1 id="title">キャラ一覧</h1>
+  <a href="../" id="storyLink" style="color:var(--sub);font-size:13px;text-decoration:none;padding:6px 8px">ストーリー</a>
   <button class="ghost" id="headerAction"></button>
 </header>
 
@@ -150,6 +151,7 @@
     document.querySelectorAll('.view').forEach(el => el.classList.toggle('active', el.id === 'v-' + v));
     $('composer').classList.toggle('active', v === 'chat');
     $('backBtn').style.display = v === 'list' ? 'none' : '';
+    $('storyLink').style.display = v === 'list' ? '' : 'none';
     const act = $('headerAction');
     if (v === 'list') { $('title').textContent = 'キャラ一覧'; act.textContent = '⚙ 設定'; act.style.display = ''; }
     else if (v === 'chat') { $('title').textContent = getChar(currentId)?.name || ''; act.textContent = '編集'; act.style.display = ''; }
