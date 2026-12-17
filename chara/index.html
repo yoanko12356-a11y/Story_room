@@ -47,6 +47,11 @@
   .msg.user { background: var(--me); align-self: flex-end; border-bottom-right-radius: 4px; }
   .msg.error { background: transparent; border: 1px solid var(--danger); color: var(--danger); align-self: center; font-size: 13px; }
   .msg em { color: var(--sub); }
+  .turn { display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
+  .narr { color: var(--sub); font-size: 14px; line-height: 1.8; padding: 2px 6px; white-space: pre-wrap; word-break: break-word; }
+  .say { align-self: flex-start; max-width: 85%; }
+  .say .who { font-size: 11px; color: var(--accent); margin: 0 0 3px 6px; }
+  .say .msg { max-width: 100%; }
   .tools { display: flex; gap: 6px; justify-content: center; padding: 4px 0 8px; flex-wrap: wrap; }
   .tools button { font-size: 13px; padding: 6px 10px; }
   #composer { display: none; gap: 8px; padding: 8px 10px; padding-bottom: calc(8px + env(safe-area-inset-bottom));
@@ -235,11 +240,41 @@
     });
   }
 
+  // セリフ（「」）は吹き出し、それ以外はナレーションに分ける
+  function renderAssistant(wrap, text) {
+    wrap.innerHTML = '';
+    const name = getChar(currentId)?.name || '';
+    const addSay = t => {
+      t = t.trim(); if (!t) return;
+      const d = document.createElement('div'); d.className = 'say';
+      const who = document.createElement('div'); who.className = 'who'; who.textContent = name;
+      const b = document.createElement('div'); b.className = 'msg assistant'; formatText(b, t);
+      d.append(who, b); wrap.appendChild(d);
+    };
+    const addNarr = t => {
+      t = t.replace(/\*/g, '').trim(); if (!t) return;
+      const last = wrap.lastElementChild;
+      if (last && last.classList.contains('narr')) { last.textContent += '\n' + t; return; }
+      const d = document.createElement('div'); d.className = 'narr'; d.textContent = t; wrap.appendChild(d);
+    };
+    if (!/[「『]/.test(text)) { addSay(text); return; }
+    text.split('\n').forEach(line => {
+      line.split(/(「[^」]*」?|『[^』]*』?)/).forEach(part => {
+        if (/^[「『]/.test(part)) addSay(part.replace(/^[「『]/, '').replace(/[」』]$/, ''));
+        else addNarr(part);
+      });
+    });
+  }
+
   function renderMessages() {
     const box = $('messages'); box.innerHTML = '';
     getHist(currentId).forEach(m => addBubble(m.role, m.content));
   }
   function addBubble(role, text) {
+    if (role === 'assistant') {
+      const w = document.createElement('div'); w.className = 'turn';
+      renderAssistant(w, text); $('messages').appendChild(w); return w;
+    }
     const d = document.createElement('div');
     d.className = 'msg ' + role;
     formatText(d, text);
@@ -252,7 +287,8 @@
     const user = settings.user || 'ユーザー';
     let s = `あなたはこれから「${c.name}」として、${user}とロールプレイの会話をします。\n` +
       `常に${c.name}として、${c.name}の口調・性格のまま返事をしてください。AIであることには触れません。\n` +
-      `${user}のセリフや行動を勝手に書かないでください。動作や情景は *このように* アスタリスクで囲みます。\n` +
+      `${user}のセリフや行動を勝手に書かないでください。\n` +
+      `${c.name}のセリフは必ず「」で囲み、動作・表情・情景の描写は「」の外に地の文として書きます。セリフと地の文は改行で分けてください。\n` +
       `18歳未満のキャラクター、または未成年に見える人物を性的に扱うことは絶対にしません。\n\n` +
       `# ${c.name}の設定\n${c.persona || '（なし）'}`;
     if (c.examples) s += `\n\n# 会話の例（口調の参考）\n${c.examples}`;
@@ -296,13 +332,13 @@
             const j = JSON.parse(data);
             if (j.error) throw new Error(j.error.message || 'エラーが返ってきました');
             const delta = j.choices?.[0]?.delta?.content;
-            if (delta) { out += delta; formatText(bubble, out); scrollBottom(); }
+            if (delta) { out += delta; renderAssistant(bubble, out); scrollBottom(); }
           } catch (e) { if (e.message && !(e instanceof SyntaxError)) throw e; }
         }
       }
       if (!out.trim()) throw new Error('返事が空でした。モデルを変えるか、作り直してみてください。');
       hist.push({ role: 'assistant', content: out.trim() }); setHist(currentId, hist);
-      formatText(bubble, out.trim());
+      renderAssistant(bubble, out.trim());
     } catch (e) {
       if (e.name === 'AbortError' && out.trim()) { hist.push({ role: 'assistant', content: out.trim() }); setHist(currentId, hist); }
       else { bubble.remove(); if (e.name !== 'AbortError') { addBubble('error', 'エラー：' + e.message); } }
